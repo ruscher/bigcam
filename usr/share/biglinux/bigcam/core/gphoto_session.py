@@ -54,7 +54,7 @@ class GPhotoSession:
                     start_new_session=True)
                 self.encoder_process = subprocess.Popen(
                     # The JPEG stream carries no timing: stamp frames on arrival, and use a
-                    # nominal rate above any camera's so that none is dropped or repeated.
+                    # nominal rate above any camera's so that a steady stream passes whole.
                     ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
                      "-use_wallclock_as_timestamps", "1", "-f", "mjpeg", "-framerate", "60",
                      "-fpsprobesize", "0",  # A guessed rate can be one MPEG-1 refuses.

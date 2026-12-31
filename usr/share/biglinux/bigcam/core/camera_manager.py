@@ -259,7 +259,7 @@ class CameraManager(GObject.Object):
         backend = self.get_backend(camera.backend)
         if backend:
             return backend.set_controls(camera, changes)
-        return all(self.set_control(camera, ctrl.id, value) for ctrl, value in changes)
+        return all([self.set_control(camera, ctrl.id, value) for ctrl, value in changes])
 
     def reset_all_controls(
         self, camera: CameraInfo, controls: list[CameraControl]

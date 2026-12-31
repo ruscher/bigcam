@@ -80,6 +80,7 @@ class CameraControlsPage(Gtk.ScrolledWindow):
                 ["focus_absolute"],
                 {1},  # 1 = Auto focus on → disable manual focus
             ),
+            "focus_automatic_continuous": (["focus_absolute"], {1}),
         }
 
         self._clamp = Adw.Clamp(maximum_size=600, tightening_threshold=400)
@@ -345,7 +346,9 @@ class CameraControlsPage(Gtk.ScrolledWindow):
         self._profile_names: list[str] = []
         self._refresh_profile_list()
         profile_row.set_model(self._profile_model)
-        profile_row.connect("notify::selected", self._on_profile_selected)
+        self._profile_selected_id = profile_row.connect(
+            "notify::selected", self._on_profile_selected
+        )
         self._profile_row = profile_row
         group.add(profile_row)
 
@@ -457,9 +460,11 @@ class CameraControlsPage(Gtk.ScrolledWindow):
             except (OSError, ValueError):
                 self._report_error(_("Could not save the profile. Check its name and folder permissions."))
                 return
-            self._refresh_profile_list()
-            if name in self._profile_names:
-                self._profile_row.set_selected(self._profile_names.index(name))
+            # The camera already has these values: selecting the profile must not apply it.
+            with self._profile_row.handler_block(self._profile_selected_id):
+                self._refresh_profile_list()
+                if name in self._profile_names:
+                    self._profile_row.set_selected(self._profile_names.index(name))
 
         dialog.connect("response", on_response)
         dialog.present()
@@ -472,7 +477,8 @@ class CameraControlsPage(Gtk.ScrolledWindow):
             return
         name = self._profile_names[idx]
         camera_profiles.delete_profile(self._camera, name)
-        self._refresh_profile_list()
+        with self._profile_row.handler_block(self._profile_selected_id):
+            self._refresh_profile_list()
 
     def _on_hardware_reset(self, _btn):
         if self._camera:
@@ -521,6 +527,9 @@ class CameraControlsPage(Gtk.ScrolledWindow):
             return
         val = ctrl.choice_value(row.get_selected())
         if val is not None:
+            model = row.get_model()
+            if model.get_n_items() > len(ctrl.choices):
+                model.remove(len(ctrl.choices))
             self._update_dependency(ctrl.id, val)
             self._apply(ctrl, val)
 

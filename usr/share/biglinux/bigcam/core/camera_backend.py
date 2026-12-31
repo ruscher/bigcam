@@ -91,8 +91,8 @@ class CameraBackend(ABC):
     def set_controls(
         self, camera: CameraInfo, changes: list[tuple[CameraControl, Any]]
     ) -> bool:
-        """Apply several values in order; stop at the first one the camera rejects."""
-        return all(self.set_control(camera, ctrl.id, value) for ctrl, value in changes)
+        """Try every value in order; a rejected one does not hold back the others."""
+        return all([self.set_control(camera, ctrl.id, value) for ctrl, value in changes])
 
     def reset_control(
         self, camera: CameraInfo, control_id: str, controls: list[CameraControl]

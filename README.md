@@ -133,11 +133,13 @@ The gPhoto2 pipeline assumed 25 frames per second and duplicated frames to reach
 ### Fix: DSLR controls show and apply the real values
 - Menus select the value the camera reports, and list it even when it is not one of the camera's own choices.
 - Choosing an entry sends the value itself, so numeric values are no longer mistaken for a position in the list.
-- Changing a setting during the preview pauses the stream briefly and then resumes it.
-- Loading a profile writes only the settings that differ from the camera's current ones, in a single pass.
+- Changing a setting while the camera is streaming pauses the video for a moment and then resumes it, including in recordings and the virtual camera.
+- Loading a profile writes only the settings that differ from the camera's current ones.
+- Saving or deleting a profile no longer applies another one.
+- Taking a photo or starting the stream waits for a setting that is still being applied.
 
 ### Fix: diagnostic scripts
-`diagnose_cameras.sh` no longer hangs on a camera that does not answer.
+`diagnose_cameras.sh` no longer hangs on a camera that does not answer, nor stops early on one with many video modes.
 
 ## What's New in 4.6.1
 
@@ -620,7 +622,7 @@ Effects are applied in the GStreamer buffer probe before the frame reaches both 
 - **Recording timer**: overlay showing elapsed recording time.
 - **Responsive**: adapts to window size with saved/restored dimensions.
 - **Grid overlay**: optional rule-of-thirds grid over the preview for composition.
-- **FPS counter**: optional overlay showing the frames per second the camera actually delivers.
+- **FPS counter**: optional overlay showing current stream frame rate.
 - **Keyboard navigation & accessibility**: all interactive elements have accessible labels for screen readers.
 
 ### Settings

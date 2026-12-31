@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import threading
 import time
 
 import pytest
@@ -13,9 +14,10 @@ from core.gphoto_session import GPhotoSession
 
 PORT = "usb:001,002"
 COMPENSATION = "/main/capturesettings/exposurecompensation"
+ISO = "/main/imgsettings/iso"
 
 FAKE_GPHOTO2 = '''#!/usr/bin/env python3
-import fcntl, os, sys, time
+import fcntl, json, os, sys, time
 root = os.environ["FAKE_CAMERA"]
 usb = open(root + "/usb", "w")
 try:
@@ -27,6 +29,12 @@ if "--capture-movie" in sys.argv:
     while True:
         os.write(1, frame)
         time.sleep(1 / 17)
+if "--filename" in sys.argv:
+    open(sys.argv[sys.argv.index("--filename") + 1], "w").write("photo")
+settings = json.load(open(root + "/settings.json"))
+for option, path in zip(sys.argv, sys.argv[1:]):
+    if option == "--get-config":
+        print(f"Label: {path}\\nReadonly: 0\\nType: RADIO\\nCurrent: {settings[path]}\\nEND")
 with open(root + "/written", "a") as log:
     for option, value in zip(sys.argv, sys.argv[1:]):
         if option.startswith("--set-config"):
@@ -43,6 +51,8 @@ def camera_dir(tmp_path, monkeypatch):
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_CAMERA", str(tmp_path))
+    settings = {COMPENSATION: "0", ISO: "Auto"}
+    (tmp_path / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
     subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=1056x704",
                     "-frames:v", "1", str(tmp_path / "frame.jpg")], check=True, timeout=20)
     return tmp_path
@@ -107,10 +117,33 @@ def test_stopped_camera_stays_stopped(streaming, camera, camera_dir):
     assert not session.running
 
 
+@pytest.mark.parametrize("use_camera", [
+    lambda backend, camera, path: backend.start_streaming(camera),
+    lambda backend, camera, path: backend.capture_photo(camera, path),
+], ids=["video", "photo"])
+def test_camera_use_waits_for_setting(streaming, camera, camera_dir, use_camera):
+    backend, _session = streaming
+    results = []
+    user = threading.Thread(target=lambda: results.append(
+        use_camera(backend, camera, str(camera_dir / "photo.jpg"))))
+    with backend._paused_stream(camera):
+        user.start()
+        user.join(0.5)
+        assert user.is_alive(), "gphoto2 ran while a setting was being applied"
+    user.join(20)
+    assert results == [True]
+
+
+def test_batch_compares_with_camera(camera_dir, camera):
+    """The camera's own dial moved ISO to Auto after the page read 100."""
+    assert GPhoto2Backend().set_controls(camera, [(menu(ISO, "100", ["100", "Auto"]), "100")])
+    assert written(camera_dir) == [f"--set-config-value {ISO}=100"]
+
+
 def test_batch_restores_only_settings(camera_dir, camera):
     changes = [
         (menu(COMPENSATION, "0", ["-1", "0"]), "-1"),
-        (menu("/main/imgsettings/iso", "Auto", ["Auto"]), "Auto"),
+        (menu(ISO, "Auto", ["Auto"]), "Auto"),
         (menu("/main/actions/eosremoterelease", "None", ["None", "Immediate"]), "Immediate"),
         (menu("/main/settings/datetime", "1790011440", []), "1700000000"),
     ]
@@ -119,7 +152,7 @@ def test_batch_restores_only_settings(camera_dir, camera):
 
 
 def test_preview_keeps_camera_timing(camera_dir):
-    """Guards: argv: FFmpeg neither repeats, drops nor retimes the camera's frames."""
+    """FFmpeg neither repeats, drops nor retimes the camera's frames."""
     output = camera_dir / "preview.ts"
     session = GPhotoSession(PORT, 45872)
     receiver = subprocess.Popen(

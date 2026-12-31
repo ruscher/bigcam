@@ -126,6 +126,7 @@ class CameraControlsPage(Gtk.ScrolledWindow):
         if self._fetch_task:
             self._fetch_task.cancel()
         self._camera = camera
+        self._controls = []
         self._clear_content()
         if camera is None:
             self._content.append(self._empty)
@@ -405,14 +406,21 @@ class CameraControlsPage(Gtk.ScrolledWindow):
             return
         index = row.get_selected()
         if index < len(self._profile_names):
-            self.apply_profile(self._profile_names[index])
+            self.apply_profile(self._camera, self._profile_names[index])
 
-    def apply_profile(self, name: str, on_applied: Callable[[], None] | None = None) -> None:
-        camera = self._camera
-        if not camera or self._closed:
+    def apply_profile(
+        self, camera: CameraInfo, name: str, on_applied: Callable[[], None] | None = None
+    ) -> None:
+        # During a camera switch the page still shows the previous camera.
+        if self._closed or not self._camera or camera.id != self._camera.id:
             return
+        generation = self._generation
         controls = {control.id: control for control in self._controls}
+        def is_current():
+            return not self._closed and generation == self._generation
         def write():
+            if not is_current():
+                return
             values = camera_profiles.load_profile(camera, name)
             # Auto modes precede dependent manual values; never write unknown controls.
             keys = sorted(values, key=lambda key: (key not in self._DEPENDENCIES, key))
@@ -421,11 +429,15 @@ class CameraControlsPage(Gtk.ScrolledWindow):
             if not changes or not self._manager.set_controls(camera, changes):
                 raise RuntimeError("A profile control was rejected")
         def applied(_result):
-            self._reload_controls()
-            if on_applied:
-                on_applied()
-        run_async(write, on_success=applied,
-                  on_error=lambda exc: self._report_error(_("Some profile controls could not be applied.")))
+            if is_current():
+                self._reload_controls()
+                if on_applied:
+                    on_applied()
+        def failed(_exc):
+            if is_current():
+                self._reload_controls()
+                self._report_error(_("Some profile controls could not be applied."))
+        run_async(write, on_success=applied, on_error=failed)
 
     def _on_save_profile(self, _btn: Gtk.Button) -> None:
         if not self._camera:

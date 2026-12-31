@@ -35,10 +35,17 @@ settings = json.load(open(root + "/settings.json"))
 for option, path in zip(sys.argv, sys.argv[1:]):
     if option == "--get-config":
         print(f"Label: {path}\\nReadonly: 0\\nType: RADIO\\nCurrent: {settings[path]}\\nEND")
+status = 0
 with open(root + "/written", "a") as log:
     for option, value in zip(sys.argv, sys.argv[1:]):
         if option.startswith("--set-config"):
             print(option, value, file=log)
+            path, _, new = value.partition("=")
+            status = new == "rejected"
+            if not status:
+                settings[path] = new
+json.dump(settings, open(root + "/settings.json", "w"))
+sys.exit(status)  # Like gphoto2, only the last option decides.
 '''
 
 
@@ -138,6 +145,20 @@ def test_batch_compares_with_camera(camera_dir, camera):
     """The camera's own dial moved ISO to Auto after the page read 100."""
     assert GPhoto2Backend().set_controls(camera, [(menu(ISO, "100", ["100", "Auto"]), "100")])
     assert written(camera_dir) == [f"--set-config-value {ISO}=100"]
+
+
+def test_batch_reports_any_rejection(camera_dir, camera):
+    changes = [(menu(COMPENSATION, "0", []), "rejected"), (menu(ISO, "Auto", []), "100")]
+    assert not GPhoto2Backend().set_controls(camera, changes)
+    assert len(written(camera_dir)) == 2
+
+
+def test_failed_resume_frees_camera(streaming, camera, camera_dir, monkeypatch):
+    backend, session = streaming
+    with backend._paused_stream(camera):
+        monkeypatch.setattr(session, "start", lambda: False)
+    assert not backend.is_camera_streaming(camera)
+    assert backend._active_streams == {}
 
 
 def test_batch_restores_only_settings(camera_dir, camera):

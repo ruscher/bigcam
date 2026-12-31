@@ -381,8 +381,20 @@ class GPhoto2Backend(CameraBackend):
                 if session:
                     with self._streams_lock:
                         # Stopping the camera meanwhile removes its entry.
-                        if self._active_streams.get(port) is entry and not session.start():
-                            log.error("The DSLR video did not resume after a configuration command")
+                        if self._active_streams.get(port) is entry and not self._resume(session):
+                            del self._active_streams[port]
+                            self._streaming_active = bool(self._active_streams)
+
+    @staticmethod
+    def _resume(session: GPhotoSession) -> bool:
+        try:
+            if session.start():
+                return True
+        except (OSError, subprocess.SubprocessError):
+            log.exception("Could not restart the DSLR producer")
+        session.stop()
+        log.error("The DSLR video did not resume after a configuration command")
+        return False
 
     def get_controls(self, camera: CameraInfo) -> list[CameraControl]:
         with self._paused_stream(camera):
@@ -486,8 +498,10 @@ class GPhoto2Backend(CameraBackend):
                 text=True,
                 timeout=30,
             )
-            if res.returncode != 0:
-                # Fallback: try one-by-one for this batch
+            blocks = sum(line.startswith("Label:") for line in res.stdout.splitlines())
+            if res.returncode != 0 or blocks != len(batch):
+                # Fallback: try one-by-one for this batch. The exit status covers only
+                # the last path, and a missing block would shift the ones after it.
                 for cfg in batch:
                     ctrl = self._read_single_config(port, cfg)
                     if ctrl:
@@ -639,16 +653,23 @@ class GPhoto2Backend(CameraBackend):
         if not wanted:
             return True
         with self._paused_stream(camera):
-            # The camera's own buttons and dial change settings too: compare with the camera.
             try:
-                current = self._read_configs(self._refresh_port(camera), list(wanted))
+                pending = self._differing(camera, wanted)
+                # The exit status covers only the last value: read back what was written.
+                return not pending or (
+                    self._write_configs(camera, pending)
+                    and not self._differing(camera, pending)
+                )
             except (OSError, subprocess.SubprocessError):
                 log.warning("Could not read the camera's settings", exc_info=True)
                 return False
-            for ctrl in current:
-                if ctrl.value == wanted[ctrl.id]:
-                    del wanted[ctrl.id]
-            return not wanted or self._write_configs(camera, wanted)
+
+    def _differing(self, camera: CameraInfo, wanted: dict[str, Any]) -> dict[str, Any]:
+        """Wanted values the camera does not have; its own dial changes settings too."""
+        controls = self._read_configs(self._refresh_port(camera), list(wanted))
+        current = {ctrl.id: ctrl.value for ctrl in controls}
+        return {config: value for config, value in wanted.items()
+                if current.get(config) != value}
 
     def reset_all_controls(
         self, camera: CameraInfo, controls: list[CameraControl]

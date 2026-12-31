@@ -2219,7 +2219,7 @@ class BigDigicamWindow(Adw.ApplicationWindow):
             self._show_notification(_("No profiles found."), "info")
             return
         name = profiles[0]
-        self._controls_page.apply_profile(name, lambda: self._show_notification(
+        self._controls_page.apply_profile(camera, name, lambda: self._show_notification(
             _("Profile loaded: %s") % name, "success"
         ))
 

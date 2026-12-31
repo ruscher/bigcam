@@ -54,7 +54,7 @@ for dev in /dev/video*; do
     formats=$(v4l2-ctl -d "$dev" --list-formats-ext 2>/dev/null || echo "")
     if [ -n "$formats" ]; then
         # Show highest resolution per format type
-        echo "$formats" | grep -E "^\s+\[[0-9]+\]:|Size:|Interval:" | head -15
+        grep -m 15 -E "^\s+\[[0-9]+\]:|Size:|Interval:" <<<"$formats" || true
         
         # Bandwidth estimate for YUYV
         yuyv_res=$(echo "$formats" | grep -A1 "YUYV" | grep "Size:" | head -1 | grep -oP '\d+x\d+' || echo "")

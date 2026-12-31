@@ -5,14 +5,15 @@ from __future__ import annotations
 import logging
 import os
 import re
-import signal
 import subprocess
 from utils.command_runner import SecureCommandRunner
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
-from constants import BackendType, ControlCategory, ControlType, BASE_DIR
+from constants import BackendType, ControlCategory, ControlType
 from core.camera_backend import CameraBackend, CameraControl, CameraInfo, VideoFormat
 from utils.i18n import _
 from core.gphoto_session import GPhotoSession
@@ -31,6 +32,8 @@ class GPhoto2Backend(CameraBackend):
     # port -> {"udp_port": str, "launch_port": str}
     _active_streams: dict[str, dict[str, str]] = {}
     _streams_lock = threading.Lock()
+    # Serializes configuration commands; taken before _streams_lock.
+    _config_lock = threading.Lock()
     _streaming_active: bool = False
     _last_detected: list[CameraInfo] = []
 
@@ -358,7 +361,34 @@ class GPhoto2Backend(CameraBackend):
 
     _BATCH_SIZE = 50
 
+    @contextmanager
+    def _paused_stream(self, camera: CameraInfo) -> Iterator[None]:
+        """Free the camera for a configuration command, then resume its video.
+
+        A USB camera has one owner at a time, so gphoto2 cannot configure it
+        while another gphoto2 process is streaming from it.
+        """
+        port = camera.extra.get("port", camera.device_path)
+        with self._config_lock:
+            with self._streams_lock:
+                entry = self._active_streams.get(port)
+            session = entry["session"] if entry and entry["session"].running else None
+            if session:
+                session.stop()
+            try:
+                yield
+            finally:
+                if session:
+                    with self._streams_lock:
+                        # Stopping the camera meanwhile removes its entry.
+                        if self._active_streams.get(port) is entry and not session.start():
+                            log.error("The DSLR video did not resume after a configuration command")
+
     def get_controls(self, camera: CameraInfo) -> list[CameraControl]:
+        with self._paused_stream(camera):
+            return self._read_controls(camera)
+
+    def _read_controls(self, camera: CameraInfo) -> list[CameraControl]:
         controls: list[CameraControl] = []
 
         # Refresh USB port first (device number changes after GVFS kill)
@@ -589,16 +619,43 @@ class GPhoto2Backend(CameraBackend):
         return ctrl
 
     def set_control(self, camera: CameraInfo, control_id: str, value: Any) -> bool:
+        return self._write_configs(camera, [(control_id, value)])
+
+    def set_controls(
+        self, camera: CameraInfo, changes: list[tuple[CameraControl, Any]]
+    ) -> bool:
+        # A batch restores settings: it must not fire actions or turn the clock back.
+        changed = [
+            (ctrl.id, value) for ctrl, value in changes
+            if value != ctrl.value
+            and not ctrl.id.startswith("/main/actions/")
+            and not ctrl.id.rpartition("/")[2].startswith("datetime")
+        ]
+        return not changed or self._write_configs(camera, changed)
+
+    def reset_all_controls(
+        self, camera: CameraInfo, controls: list[CameraControl]
+    ) -> None:
+        if not self.set_controls(camera, [
+            (ctrl, ctrl.default) for ctrl in controls if "read-only" not in ctrl.flags
+        ]):
+            raise RuntimeError("The camera rejected a default value")
+
+    def _write_configs(self, camera: CameraInfo, values: list[tuple[str, Any]]) -> bool:
         port = camera.extra.get("port", camera.device_path)
+        command = ["gphoto2", "--port", port]
+        for config, value in values:
+            text = int(value) if isinstance(value, bool) else value
+            # --set-config would also accept a number as a position in the choice list.
+            command += ["--set-config-value", f"{config}={text}"]
         try:
-            SecureCommandRunner.run_safe(
-                ["gphoto2", "--port", port, "--set-config", f"{control_id}={value}"],
-                capture_output=True,
-                check=True,
-                timeout=10,
-            )
+            with self._paused_stream(camera):
+                SecureCommandRunner.run_safe(
+                    command, capture_output=True, check=True, timeout=10 + len(values)
+                )
             return True
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError):
+        except (OSError, subprocess.SubprocessError):
+            log.warning("The camera rejected a configuration change", exc_info=True)
             return False
 
     # -- gstreamer -----------------------------------------------------------

@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import logging
-import re
 import subprocess
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import glob
@@ -253,6 +252,14 @@ class CameraManager(GObject.Object):
         if backend:
             return backend.set_control(camera, control_id, value)
         return False
+
+    def set_controls(
+        self, camera: CameraInfo, changes: list[tuple[CameraControl, Any]]
+    ) -> bool:
+        backend = self.get_backend(camera.backend)
+        if backend:
+            return backend.set_controls(camera, changes)
+        return all(self.set_control(camera, ctrl.id, value) for ctrl, value in changes)
 
     def reset_all_controls(
         self, camera: CameraInfo, controls: list[CameraControl]

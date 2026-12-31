@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import threading
+from collections.abc import Callable
 from typing import Any
 
 import gi
@@ -258,16 +258,15 @@ class CameraControlsPage(Gtk.ScrolledWindow):
             model = Gtk.StringList()
             for ch in ctrl.choices or []:
                 model.append(ch)
+            selected = ctrl.selected_choice()
+            if selected is None:
+                # Show what the camera reports; choosing this entry writes nothing.
+                selected = model.get_n_items()
+                model.append(str(ctrl.value))
             row.set_model(model)
             row.set_sensitive(not readonly)
             row.update_property([Gtk.AccessibleProperty.LABEL], [ctrl.name])
-            # Select current using actual V4L2 indices
-            if isinstance(ctrl.value, int) and ctrl.choice_values:
-                try:
-                    sel = ctrl.choice_values.index(ctrl.value)
-                    row.set_selected(sel)
-                except ValueError:
-                    pass
+            row.set_selected(selected)
             if not readonly:
                 row.connect("notify::selected", self._on_combo, ctrl)
             self._ctrl_widgets[ctrl.id] = ("menu", row)
@@ -402,24 +401,27 @@ class CameraControlsPage(Gtk.ScrolledWindow):
         if self._resetting or not self._camera or self._closed:
             return
         index = row.get_selected()
-        if index >= len(self._profile_names):
-            return
+        if index < len(self._profile_names):
+            self.apply_profile(self._profile_names[index])
+
+    def apply_profile(self, name: str, on_applied: Callable[[], None] | None = None) -> None:
         camera = self._camera
-        generation = self._generation
-        name = self._profile_names[index]
+        if not camera or self._closed:
+            return
         controls = {control.id: control for control in self._controls}
-        def apply_profile():
+        def write():
             values = camera_profiles.load_profile(camera, name)
             # Auto modes precede dependent manual values; never write unknown controls.
             keys = sorted(values, key=lambda key: (key not in self._DEPENDENCIES, key))
-            for key in keys:
-                if self._closed or generation != self._generation:
-                    return
-                control = controls.get(key)
-                if control and "read-only" not in (control.flags or ""):
-                    if not self._manager.set_control(camera, key, values[key]):
-                        raise RuntimeError("A profile control was rejected")
-        run_async(apply_profile, on_success=lambda _result: self._reload_controls(),
+            changes = [(controls[key], values[key]) for key in keys
+                       if key in controls and "read-only" not in controls[key].flags]
+            if not changes or not self._manager.set_controls(camera, changes):
+                raise RuntimeError("A profile control was rejected")
+        def applied(_result):
+            self._reload_controls()
+            if on_applied:
+                on_applied()
+        run_async(write, on_success=applied,
                   on_error=lambda exc: self._report_error(_("Some profile controls could not be applied.")))
 
     def _on_save_profile(self, _btn: Gtk.Button) -> None:
@@ -494,7 +496,7 @@ class CameraControlsPage(Gtk.ScrolledWindow):
                     if row:
                         row.set_sensitive(not disable)
 
-    def _update_dependency(self, ctrl_id: str, value: int) -> None:
+    def _update_dependency(self, ctrl_id: str, value: int | str) -> None:
         """Update sensitive state of dependent controls after a change."""
         if ctrl_id not in self._DEPENDENCIES:
             return
@@ -517,12 +519,7 @@ class CameraControlsPage(Gtk.ScrolledWindow):
     def _on_combo(self, row: Adw.ComboRow, _pspec: Any, ctrl: CameraControl) -> None:
         if self._resetting:
             return
-        idx = row.get_selected()
-        val: int | None = None
-        if ctrl.choice_values and 0 <= idx < len(ctrl.choice_values):
-            val = ctrl.choice_values[idx]
-        elif ctrl.choices and 0 <= idx < len(ctrl.choices):
-            val = idx + (ctrl.minimum or 0)
+        val = ctrl.choice_value(row.get_selected())
         if val is not None:
             self._update_dependency(ctrl.id, val)
             self._apply(ctrl, val)

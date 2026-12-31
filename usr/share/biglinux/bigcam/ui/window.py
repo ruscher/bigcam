@@ -2219,19 +2219,9 @@ class BigDigicamWindow(Adw.ApplicationWindow):
             self._show_notification(_("No profiles found."), "info")
             return
         name = profiles[0]
-        values = camera_profiles.load_profile(camera, name)
-
-        def _apply() -> None:
-            for ctrl_id, value in values.items():
-                self._camera_manager.set_control(camera, ctrl_id, value)
-
-        def _on_applied(_result: None = None) -> None:
-            self._controls_page.set_camera(camera)
-            self._show_notification(
-                _("Profile loaded: %s") % name, "success"
-            )
-
-        run_async(_apply, on_success=_on_applied)
+        self._controls_page.apply_profile(name, lambda: self._show_notification(
+            _("Profile loaded: %s") % name, "success"
+        ))
 
     # -- auto-start preview --------------------------------------------------
 

@@ -76,7 +76,7 @@ python3 -c "from gi.repository import Adw" 2>/dev/null && echo -e "  ${GREEN}✓
 python3 -c "from gi.repository import GLib" 2>/dev/null && echo -e "  ${GREEN}✓${NC} GLib" || echo -e "  ${RED}✗${NC} GLib"
 echo ""
 echo -e "${YELLOW}Verificando módulo do kernel...${NC}"
-if lsmod | grep -q "v4l2loopback"; then
+if grep -q "v4l2loopback" <<<"$(lsmod)"; then
     echo -e "  ${GREEN}✓${NC} v4l2loopback (carregado)"
 else
     echo -e "  ${YELLOW}○${NC} v4l2loopback (não carregado - será carregado quando necessário)"
@@ -115,7 +115,7 @@ else
 fi
 echo ""
 echo -e "${BLUE}Configuração pós-instalação...${NC}"
-if groups | grep -qw "video"; then
+if grep -qw "video" <<<"$(groups)"; then
     echo -e "  ${GREEN}✓${NC} Usuário está no grupo 'video'"
 else
     echo -e "  ${YELLOW}!${NC} Adicionando usuário ao grupo 'video'..."
@@ -128,7 +128,7 @@ if [ -f "$UDEV_RULE" ]; then
 else
     echo -e "  ${YELLOW}!${NC} Criando regra udev para acesso à câmera..."
     TMPFILE=$(mktemp /tmp/90-libgphoto2.rules.XXXXXX)
-    sudo /usr/lib/libgphoto2/print-camera-list udev-rules version 201 > "$TMPFILE" 2>/dev/null || true
+    /usr/lib/libgphoto2/print-camera-list udev-rules version 201 > "$TMPFILE" 2>/dev/null || true
     if [ -s "$TMPFILE" ]; then
         sudo install -o root -g root -m 0644 -- "$TMPFILE" "$UDEV_RULE"
         rm -f -- "$TMPFILE"

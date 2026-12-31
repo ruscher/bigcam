@@ -45,7 +45,7 @@ for dev in /dev/video*; do
     fi
     # Check if it's a capture device
     info=$(v4l2-ctl -d "$dev" --info 2>/dev/null || echo "")
-    echo "$info" | grep -q "Video Capture" || continue
+    grep -q "Video Capture" <<<"$info" || continue
     
     name=$(echo "$info" | grep "Card type" | sed 's/.*: //' || echo "$dev")
     echo -e "  ${GREEN}$dev${NC} - $name"
@@ -54,7 +54,7 @@ for dev in /dev/video*; do
     formats=$(v4l2-ctl -d "$dev" --list-formats-ext 2>/dev/null || echo "")
     if [ -n "$formats" ]; then
         # Show highest resolution per format type
-        echo "$formats" | grep -E "^\s+\[\d+\]:|Size:|Interval:" | head -15
+        grep -m 15 -E "^\s+\[[0-9]+\]:|Size:|Interval:" <<<"$formats" || true
         
         # Bandwidth estimate for YUYV
         yuyv_res=$(echo "$formats" | grep -A1 "YUYV" | grep "Size:" | head -1 | grep -oP '\d+x\d+' || echo "")
@@ -108,13 +108,13 @@ for dev in /dev/video*; do
         [ "$mod" = "v4l2loopback" ] && continue
     fi
     info=$(v4l2-ctl -d "$dev" --info 2>/dev/null || echo "")
-    echo "$info" | grep -q "Video Capture" || continue
+    grep -q "Video Capture" <<<"$info" || continue
     
     name=$(echo "$info" | grep "Card type" | sed 's/.*: //' || echo "$dev")
     # Try to grab 5 frames with ffmpeg
     if command -v ffmpeg &>/dev/null; then
-        result=$(timeout 3 ffmpeg -f v4l2 -video_size 320x240 -i "$dev" -frames:v 5 -f null - 2>&1 || echo "FAIL")
-        if echo "$result" | grep -q "frame=.*5"; then
+        result=$(timeout -k 1 3 ffmpeg -nostdin -f v4l2 -video_size 320x240 -i "$dev" -frames:v 5 -f null - 2>&1 || echo "FAIL")
+        if grep -q "frame=.*5" <<<"$result"; then
             echo -e "  $dev ($name): ${GREEN}OK${NC} - 5 frames captured"
         else
             echo -e "  $dev ($name): ${RED}FAILED or BUSY${NC}"

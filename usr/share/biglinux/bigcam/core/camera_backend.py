@@ -24,6 +24,19 @@ class CameraControl:
     choice_values: list[int] | None = None
     flags: str = ""
 
+    def _menu_values(self) -> list[int] | list[str]:
+        """Values the camera accepts: numbers when it has them, else the choice text."""
+        return self.choice_values or self.choices or []
+
+    def selected_choice(self) -> int | None:
+        """Position of the current value in the menu, or None when it is not listed."""
+        values = self._menu_values()
+        return values.index(self.value) if self.value in values else None
+
+    def choice_value(self, position: int) -> int | str | None:
+        values = self._menu_values()
+        return values[position] if 0 <= position < len(values) else None
+
 
 @dataclass
 class VideoFormat:
@@ -74,6 +87,12 @@ class CameraBackend(ABC):
 
     @abstractmethod
     def capture_photo(self, camera: CameraInfo, output_path: str) -> bool: ...
+
+    def set_controls(
+        self, camera: CameraInfo, changes: list[tuple[CameraControl, Any]]
+    ) -> bool:
+        """Try every value in order; a rejected one does not hold back the others."""
+        return all([self.set_control(camera, ctrl.id, value) for ctrl, value in changes])
 
     def reset_control(
         self, camera: CameraInfo, control_id: str, controls: list[CameraControl]

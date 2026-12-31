@@ -2,7 +2,7 @@
   <img src="usr/share/biglinux/bigcam/icons/bigcam.svg" alt="BigCam" width="128" height="128">
 </p>
 
-<h1 align="center">BigCam 4.6.1</h1>
+<h1 align="center">BigCam 4.6.2</h1>
 
 <p align="center">
   <b>The universal webcam control center for Linux — use any camera, including your smartphone, as a professional webcam. No expensive apps needed.</b>
@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-4.6.1-brightgreen.svg" alt="Version 4.6.1">
+  <img src="https://img.shields.io/badge/Version-4.6.2-brightgreen.svg" alt="Version 4.6.2">
   <img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3">
   <img src="https://img.shields.io/badge/Platform-Linux-green.svg" alt="Platform: Linux">
   <img src="https://img.shields.io/badge/GTK-4.0-blue.svg" alt="GTK 4.0">
@@ -124,6 +124,22 @@ We are grateful to Rafael and Barnabé for starting this journey.
 Technical details: `docs/IP_CAMERA_*.md`.
 
 ---
+
+## What's New in 4.6.2
+
+### Fix: DSLR preview keeps the camera's real frame timing
+The gPhoto2 pipeline assumed 25 frames per second and duplicated frames to reach 30. Each frame now keeps the time it arrived, with no duplicates, so the FPS counter shows what the camera delivers: a Canon EOS 1100D sends about 25 frames per second.
+
+### Fix: DSLR controls show and apply the real values
+- Menus select the value the camera reports, and list it even when it is not one of the camera's own choices.
+- Choosing an entry sends the value itself, so numeric values are no longer mistaken for a position in the list.
+- Changing a setting while the camera is streaming pauses the video for a moment and then resumes it, including in recordings and the virtual camera.
+- Loading a profile writes only the settings that differ from the camera's current ones.
+- Saving or deleting a profile no longer applies another one.
+- Taking a photo or starting the stream waits for a setting that is still being applied.
+
+### Fix: diagnostic scripts
+`diagnose_cameras.sh` no longer hangs on a camera that does not answer, nor stops early on one with many video modes.
 
 ## What's New in 4.6.1
 
@@ -867,6 +883,10 @@ The camera may be in the wrong mode. Ensure it is:
 - Set to **M** (Manual) or **P** (Program) mode
 - Not in **Video** mode (some cameras lock PTP in video mode)
 - Not in **sleep/auto-off** mode — set the auto-off timer to the maximum
+
+### Slow preview on a Canon EOS (DSLR)
+
+With libgphoto2 2.5.34, a Canon EOS in **Movie** mode can drop to about 17 frames per second, because the library sets the live view mode again before every frame. Turn the mode dial to a photo mode such as **M** or **P**, then reconnect the camera.
 
 ### Virtual camera not appearing
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import threading
+from collections.abc import Callable
 from typing import Any
 
 import gi
@@ -80,6 +80,7 @@ class CameraControlsPage(Gtk.ScrolledWindow):
                 ["focus_absolute"],
                 {1},  # 1 = Auto focus on → disable manual focus
             ),
+            "focus_automatic_continuous": (["focus_absolute"], {1}),
         }
 
         self._clamp = Adw.Clamp(maximum_size=600, tightening_threshold=400)
@@ -125,6 +126,7 @@ class CameraControlsPage(Gtk.ScrolledWindow):
         if self._fetch_task:
             self._fetch_task.cancel()
         self._camera = camera
+        self._controls = []
         self._clear_content()
         if camera is None:
             self._content.append(self._empty)
@@ -258,16 +260,15 @@ class CameraControlsPage(Gtk.ScrolledWindow):
             model = Gtk.StringList()
             for ch in ctrl.choices or []:
                 model.append(ch)
+            selected = ctrl.selected_choice()
+            if selected is None:
+                # Show what the camera reports; choosing this entry writes nothing.
+                selected = model.get_n_items()
+                model.append(str(ctrl.value))
             row.set_model(model)
             row.set_sensitive(not readonly)
             row.update_property([Gtk.AccessibleProperty.LABEL], [ctrl.name])
-            # Select current using actual V4L2 indices
-            if isinstance(ctrl.value, int) and ctrl.choice_values:
-                try:
-                    sel = ctrl.choice_values.index(ctrl.value)
-                    row.set_selected(sel)
-                except ValueError:
-                    pass
+            row.set_selected(selected)
             if not readonly:
                 row.connect("notify::selected", self._on_combo, ctrl)
             self._ctrl_widgets[ctrl.id] = ("menu", row)
@@ -346,7 +347,9 @@ class CameraControlsPage(Gtk.ScrolledWindow):
         self._profile_names: list[str] = []
         self._refresh_profile_list()
         profile_row.set_model(self._profile_model)
-        profile_row.connect("notify::selected", self._on_profile_selected)
+        self._profile_selected_id = profile_row.connect(
+            "notify::selected", self._on_profile_selected
+        )
         self._profile_row = profile_row
         group.add(profile_row)
 
@@ -402,25 +405,39 @@ class CameraControlsPage(Gtk.ScrolledWindow):
         if self._resetting or not self._camera or self._closed:
             return
         index = row.get_selected()
-        if index >= len(self._profile_names):
+        if index < len(self._profile_names):
+            self.apply_profile(self._camera, self._profile_names[index])
+
+    def apply_profile(
+        self, camera: CameraInfo, name: str, on_applied: Callable[[], None] | None = None
+    ) -> None:
+        # During a camera switch the page still shows the previous camera.
+        if self._closed or not self._camera or camera.id != self._camera.id:
             return
-        camera = self._camera
         generation = self._generation
-        name = self._profile_names[index]
         controls = {control.id: control for control in self._controls}
-        def apply_profile():
+        def is_current():
+            return not self._closed and generation == self._generation
+        def write():
+            if not is_current():
+                return
             values = camera_profiles.load_profile(camera, name)
             # Auto modes precede dependent manual values; never write unknown controls.
             keys = sorted(values, key=lambda key: (key not in self._DEPENDENCIES, key))
-            for key in keys:
-                if self._closed or generation != self._generation:
-                    return
-                control = controls.get(key)
-                if control and "read-only" not in (control.flags or ""):
-                    if not self._manager.set_control(camera, key, values[key]):
-                        raise RuntimeError("A profile control was rejected")
-        run_async(apply_profile, on_success=lambda _result: self._reload_controls(),
-                  on_error=lambda exc: self._report_error(_("Some profile controls could not be applied.")))
+            changes = [(controls[key], values[key]) for key in keys
+                       if key in controls and "read-only" not in controls[key].flags]
+            if not changes or not self._manager.set_controls(camera, changes):
+                raise RuntimeError("A profile control was rejected")
+        def applied(_result):
+            if is_current():
+                self._reload_controls()
+                if on_applied:
+                    on_applied()
+        def failed(_exc):
+            if is_current():
+                self._reload_controls()
+                self._report_error(_("Some profile controls could not be applied."))
+        run_async(write, on_success=applied, on_error=failed)
 
     def _on_save_profile(self, _btn: Gtk.Button) -> None:
         if not self._camera:
@@ -455,9 +472,11 @@ class CameraControlsPage(Gtk.ScrolledWindow):
             except (OSError, ValueError):
                 self._report_error(_("Could not save the profile. Check its name and folder permissions."))
                 return
-            self._refresh_profile_list()
-            if name in self._profile_names:
-                self._profile_row.set_selected(self._profile_names.index(name))
+            # The camera already has these values: selecting the profile must not apply it.
+            with self._profile_row.handler_block(self._profile_selected_id):
+                self._refresh_profile_list()
+                if name in self._profile_names:
+                    self._profile_row.set_selected(self._profile_names.index(name))
 
         dialog.connect("response", on_response)
         dialog.present()
@@ -470,7 +489,8 @@ class CameraControlsPage(Gtk.ScrolledWindow):
             return
         name = self._profile_names[idx]
         camera_profiles.delete_profile(self._camera, name)
-        self._refresh_profile_list()
+        with self._profile_row.handler_block(self._profile_selected_id):
+            self._refresh_profile_list()
 
     def _on_hardware_reset(self, _btn):
         if self._camera:
@@ -494,7 +514,7 @@ class CameraControlsPage(Gtk.ScrolledWindow):
                     if row:
                         row.set_sensitive(not disable)
 
-    def _update_dependency(self, ctrl_id: str, value: int) -> None:
+    def _update_dependency(self, ctrl_id: str, value: int | str) -> None:
         """Update sensitive state of dependent controls after a change."""
         if ctrl_id not in self._DEPENDENCIES:
             return
@@ -517,13 +537,11 @@ class CameraControlsPage(Gtk.ScrolledWindow):
     def _on_combo(self, row: Adw.ComboRow, _pspec: Any, ctrl: CameraControl) -> None:
         if self._resetting:
             return
-        idx = row.get_selected()
-        val: int | None = None
-        if ctrl.choice_values and 0 <= idx < len(ctrl.choice_values):
-            val = ctrl.choice_values[idx]
-        elif ctrl.choices and 0 <= idx < len(ctrl.choices):
-            val = idx + (ctrl.minimum or 0)
+        val = ctrl.choice_value(row.get_selected())
         if val is not None:
+            model = row.get_model()
+            if model.get_n_items() > len(ctrl.choices):
+                model.remove(len(ctrl.choices))
             self._update_dependency(ctrl.id, val)
             self._apply(ctrl, val)
 

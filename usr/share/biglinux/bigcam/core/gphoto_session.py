@@ -7,7 +7,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 
 
 def stop_process(process: subprocess.Popen | None) -> None:
@@ -54,9 +53,14 @@ class GPhotoSession:
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=self._diagnostics,
                     start_new_session=True)
                 self.encoder_process = subprocess.Popen(
-                    ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
+                    # The JPEG stream carries no timing: stamp frames on arrival, and use a
+                    # nominal rate above any camera's so that a steady stream passes whole.
+                    ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+                     "-use_wallclock_as_timestamps", "1", "-f", "mjpeg", "-framerate", "60",
+                     "-fpsprobesize", "0",  # A guessed rate can be one MPEG-1 refuses.
+                     "-i", "pipe:0",
                      "-an", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
-                     "-f", "mpegts", "-r", "30", "-codec:v", "mpeg1video",
+                     "-f", "mpegts", "-fps_mode", "vfr", "-codec:v", "mpeg1video",
                      "-b:v", f"{self.bitrate}k", "-bf", "0",
                      f"udp://127.0.0.1:{self.udp_port}?pkt_size=1316"],
                     stdin=self.camera_process.stdout, stdout=subprocess.DEVNULL,
